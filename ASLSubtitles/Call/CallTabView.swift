@@ -140,7 +140,7 @@ struct CallTabView: View {
                 }
             }
         }
-        .frame(height: isLobby ? 188 : 360)
+        .frame(height: isLobby ? 164 : 360)
     }
 
     private var waitingPlaceholder: some View {
@@ -243,7 +243,7 @@ struct CallTabView: View {
 
     private var lobby: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 Text("In-app video calling")
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.white)
@@ -311,7 +311,7 @@ struct CallTabView: View {
                     Label("Share call link", systemImage: "square.and.arrow.up")
                         .font(.headline.weight(.semibold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
+                        .padding(.vertical, 12)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.black)
@@ -336,7 +336,9 @@ struct CallTabView: View {
                     .font(.caption2)
                     .foregroundStyle(AppTheme.captionMuted)
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
