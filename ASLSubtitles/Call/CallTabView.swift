@@ -79,9 +79,23 @@ struct CallTabView: View {
 
     // MARK: - Video stage (local + remote placeholders)
 
+    private var isLobby: Bool {
+        call.phase == .idle || call.phase == .ended
+    }
+
+    private var showsRemoteVideo: Bool {
+        call.showsLocalPreview && call.remoteVideoTrack != nil && !call.remoteCameraMuted
+    }
+
+    /// Self-view is useful once a call is starting. Hide it in the lobby so the
+    /// dummy preview cannot cover the waiting placeholder.
+    private var showsLocalPiP: Bool {
+        !isLobby
+    }
+
     private var videoStage: some View {
         GeometryReader { geo in
-            let remoteH = geo.size.height * 0.72
+            let remoteH = geo.size.height - 8
             ZStack(alignment: .bottomTrailing) {
                 // Remote (friend). Landmarks from this track go to HolisticPoseDetector on device.
                 ZStack {
@@ -93,7 +107,7 @@ struct CallTabView: View {
                                 endPoint: .bottomTrailing
                             )
                         )
-                    if call.showsLocalPreview, let track = call.remoteVideoTrack, !call.remoteCameraMuted {
+                    if showsRemoteVideo, let track = call.remoteVideoTrack {
                         SwiftUIVideoView(track, layoutMode: .fill, mirrorMode: .off)
                             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                         VStack {
@@ -110,19 +124,7 @@ struct CallTabView: View {
                             .padding(16)
                         }
                     } else {
-                        VStack(spacing: 10) {
-                            Image(systemName: call.phase == .connected ? "person.wave.2.fill" : "person.fill")
-                                .font(.system(size: 44))
-                                .foregroundStyle(AppTheme.accent.opacity(0.8))
-                            Text(call.phase == .connected ? call.remoteName : "Waiting for friend")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            Text(call.statusMessage)
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.captionMuted)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 24)
-                        }
+                        waitingPlaceholder
                     }
                 }
                 .frame(height: remoteH)
@@ -133,45 +135,79 @@ struct CallTabView: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
 
-                // Local PiP — LiveKit camera, not the in-person recognition session.
-                ZStack {
-                    if call.showsLocalPreview {
-                        if call.isCameraOn, let track = call.localVideoTrack {
-                            SwiftUIVideoView(
-                                track,
-                                layoutMode: .fill,
-                                mirrorMode: call.prefersFrontCamera ? .mirror : .off
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        } else if call.isCameraOn {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(Color(white: 0.15))
-                            ProgressView()
-                                .tint(.white)
-                        } else {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(Color(white: 0.15))
-                            Image(systemName: "video.slash.fill")
-                                .foregroundStyle(.white.opacity(0.7))
-                        }
-                    } else {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(Color(white: 0.14))
-                        Image(systemName: "person.crop.square")
-                            .foregroundStyle(AppTheme.captionMuted)
-                    }
+                if showsLocalPiP {
+                    localPiP
                 }
-                .frame(width: 112, height: 152)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(.white.opacity(0.25), lineWidth: 1)
-                }
-                .shadow(radius: 10, y: 4)
-                .padding(.trailing, 22)
-                .padding(.bottom, 18)
             }
         }
-        .frame(height: (call.phase == .idle || call.phase == .ended) ? 220 : 360)
+        .frame(height: isLobby ? 188 : 360)
+    }
+
+    private var waitingPlaceholder: some View {
+        VStack(spacing: 10) {
+            Image(systemName: call.phase == .connected ? "person.wave.2.fill" : "person.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(AppTheme.accent.opacity(0.8))
+            Text(call.phase == .connected ? call.remoteName : "Waiting for friend")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+            Text(call.statusMessage)
+                .font(.caption)
+                .foregroundStyle(AppTheme.captionMuted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 20)
+        .padding(.trailing, showsLocalPiP ? localPiPClearance : 0)
+        .padding(.bottom, showsLocalPiP ? 28 : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Keep waiting copy in the open area left of the floating self-view.
+    private var localPiPClearance: CGFloat {
+        localPiPSize.width + 18
+    }
+
+    private let localPiPSize = CGSize(width: 112, height: 152)
+
+    private var localPiP: some View {
+        ZStack {
+            if call.showsLocalPreview {
+                if call.isCameraOn, let track = call.localVideoTrack {
+                    SwiftUIVideoView(
+                        track,
+                        layoutMode: .fill,
+                        mirrorMode: call.prefersFrontCamera ? .mirror : .off
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                } else if call.isCameraOn {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(white: 0.15))
+                    ProgressView()
+                        .tint(.white)
+                } else {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(white: 0.15))
+                    Image(systemName: "video.slash.fill")
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+            } else {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(white: 0.14))
+                Image(systemName: "person.crop.square")
+                    .foregroundStyle(AppTheme.captionMuted)
+            }
+        }
+        .frame(width: localPiPSize.width, height: localPiPSize.height)
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(.white.opacity(0.25), lineWidth: 1)
+        }
+        .shadow(radius: 10, y: 4)
+        .padding(.trailing, 22)
+        .padding(.bottom, 18)
+        .accessibilityHidden(true)
     }
 
     private var captionChrome: some View {
@@ -206,99 +242,104 @@ struct CallTabView: View {
     }
 
     private var lobby: some View {
-        VStack(spacing: 14) {
-            Text("In-app video calling")
-                .font(.title3.weight(.bold))
-                .foregroundStyle(.white)
-            Text("Invite with a link or code and a username — we never ask for phone numbers. Video uses LiveKit; sign recognition stays on this phone.")
-                .font(.footnote)
-                .foregroundStyle(AppTheme.captionMuted)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 8)
+        ScrollView {
+            VStack(spacing: 12) {
+                Text("In-app video calling")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.white)
+                Text("Invite with a link or code and a username — we never ask for phone numbers. Sign recognition stays on this phone.")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.captionMuted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 8)
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: "person.crop.circle")
-                        .foregroundStyle(AppTheme.accent)
-                    TextField("Username (no phone #)", text: $call.username)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Image(systemName: "person.crop.circle")
+                            .foregroundStyle(AppTheme.accent)
+                        TextField("Username (no phone #)", text: $call.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .textContentType(.username)
+                            .keyboardType(.asciiCapable)
+                    }
+                    .padding(12)
+                    .background(AppTheme.panelElevated, in: Capsule())
+
+                    if let err = call.usernameError {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.danger)
+                            .padding(.horizontal, 8)
+                    } else if !call.username.isEmpty && !call.hasValidUsername {
+                        Text("3–24 chars, start with a letter, letters/numbers/_ only.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.captionSecondary)
+                            .padding(.horizontal, 8)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Token server (LAN address, not a phone number)")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.captionMuted)
+                        .padding(.horizontal, 8)
+                    TextField("http://192.168.1.10:8787/v1/token", text: $call.tokenServerURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .textContentType(.username)
-                        .keyboardType(.asciiCapable)
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .padding(12)
+                        .background(AppTheme.panelElevated, in: Capsule())
                 }
-                .padding(12)
-                .background(AppTheme.panelElevated, in: Capsule())
 
-                if let err = call.usernameError {
+                if let err = call.lastError {
                     Text(err)
                         .font(.caption)
                         .foregroundStyle(AppTheme.danger)
-                        .padding(.horizontal, 8)
-                } else if !call.username.isEmpty && !call.hasValidUsername {
-                    Text("3–24 chars, start with a letter, letters/numbers/_ only.")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.captionSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 8)
                 }
-            }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Token server (LAN address, not a phone number)")
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    call.createInvite()
+                } label: {
+                    Label("Share call link", systemImage: "square.and.arrow.up")
+                        .font(.headline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.black)
+                .background(call.hasValidUsername ? AppTheme.accent : AppTheme.accent.opacity(0.35), in: Capsule())
+                .disabled(!call.hasValidUsername)
+
+                HStack {
+                    TextField("Join with link or code", text: $call.joinField)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .background(AppTheme.panelElevated, in: Capsule())
+                    Button("Join") {
+                        call.joinWithLinkOrCode()
+                    }
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.accent)
+                    .disabled(!call.hasValidUsername || call.joinField.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                Text("No Contacts access. No SMS. Just usernames + links.")
                     .font(.caption2)
                     .foregroundStyle(AppTheme.captionMuted)
-                    .padding(.horizontal, 8)
-                TextField("http://192.168.1.10:8787/v1/token", text: $call.tokenServerURL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .textContentType(.URL)
-                    .keyboardType(.URL)
-                    .padding(12)
-                    .background(AppTheme.panelElevated, in: Capsule())
             }
-
-            if let err = call.lastError {
-                Text(err)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.danger)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 8)
-            }
-
-            Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                call.createInvite()
-            } label: {
-                Label("Share call link", systemImage: "square.and.arrow.up")
-                    .font(.headline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.black)
-            .background(call.hasValidUsername ? AppTheme.accent : AppTheme.accent.opacity(0.35), in: Capsule())
-            .disabled(!call.hasValidUsername)
-
-            HStack {
-                TextField("Join with link or code", text: $call.joinField)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding(12)
-                    .background(AppTheme.panelElevated, in: Capsule())
-                Button("Join") {
-                    call.joinWithLinkOrCode()
-                }
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(AppTheme.accent)
-                .disabled(!call.hasValidUsername || call.joinField.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            Text("No Contacts access. No SMS. Just usernames + links.")
-                .font(.caption2)
-                .foregroundStyle(AppTheme.captionMuted)
-
-            Spacer(minLength: 8)
+            .padding(16)
         }
-        .padding(16)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
     }
 
     private var inCallControls: some View {
