@@ -400,6 +400,7 @@ struct ConversationView: View {
         )
     }
 
+    @ViewBuilder
     private func turnBubble(_ turn: ConversationTurn) -> some View {
         let isSigning = turn.role == .signing
         let roleColor = isSigning ? AppTheme.signingRole : AppTheme.speakingRole

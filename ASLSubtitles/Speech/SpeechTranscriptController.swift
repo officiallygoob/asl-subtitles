@@ -59,6 +59,14 @@ final class SpeechTranscriptController: NSObject, ObservableObject {
 
         stop(cancel: true)
 
+        // Simulator AURemoteIO can deadlock and abort the process when
+        // AVAudioEngine.inputNode is initialized. Keep the rest of the app alive.
+        #if targetEnvironment(simulator)
+        lastError = "Speech-to-text needs a device microphone."
+        isListening = false
+        return
+        #endif
+
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
@@ -81,6 +89,11 @@ final class SpeechTranscriptController: NSObject, ObservableObject {
 
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            lastError = "Microphone input format is unavailable"
+            stop(cancel: true)
+            return
+        }
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             request.append(buffer)

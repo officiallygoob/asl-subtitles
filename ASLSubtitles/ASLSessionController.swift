@@ -366,34 +366,70 @@ final class ASLSessionController: NSObject, ObservableObject {
         callMode.stopCallMode()
     }
 
-    /// Remote 1:1 frames that already passed through `HolisticPoseDetector` on device.
-    ///
-    /// `RemoteSignFrameBridge` converts each LiveKit `VideoFrame` with
-    /// `VideoFrame.toCMSampleBuffer()`, runs `HolisticPoseDetector.detect(in:isFrontCamera:)`
-    /// (remote video is not a mirrored selfie, so `isFrontCamera` is false), and forwards the
-    /// `LandmarkFrame` here. Pixels are not uploaded.
-    ///
-    /// TODO(call-captions): while a LiveKit room is active, stop the local camera delegate and
-    /// pass these frames through `processFrame` so `frameBuffer` → utterance segmenter →
-    /// `recognition.sendFrame` / `endUtterance` fill `captionDisplayText` from the remote signer.
-    /// Remove the bridge's own detector when that lands so Vision only runs once.
-    /// `preferServer` stays off by default — this hook does not change recognition defaults.
-    func noteRemoteCallLandmarks(_ frame: LandmarkFrame) {
-        remoteCallLandmarkFrames &+= 1
-        latestRemoteCallActivity = frame.activity
+    /// True while a LiveKit 1:1 call owns captioning from the remote video track.
+    private(set) var isRemoteCallRecognitionActive = false
+
+    /// Pause local-camera recognition and caption the remote signer on-device.
+    /// Does not change `preferRecognitionServer` (still off unless the user opted in).
+    func beginRemoteCallRecognition() {
+        isRemoteCallRecognitionActive = true
+        visionQueue.async { [detector, frameBuffer, segmenter, nmmAnalyzer] in
+            detector.reset()
+            frameBuffer.reset()
+            segmenter.reset()
+            nmmAnalyzer.reset()
+        }
+        recognition.resetOffline()
+        utteranceFrames.removeAll()
+        isProcessing = true
+        recognition.connect()
     }
 
-    /// How many remote call frames have produced landmarks. Not published (avoids 10 fps UI updates).
-    private(set) var remoteCallLandmarkFrames: Int = 0
-    /// Activity of the latest remote landmark frame, for the caption TODO above.
+    func endRemoteCallRecognition() {
+        isRemoteCallRecognitionActive = false
+    }
+
+    /// Remote 1:1 frames from LiveKit. Pixels stay on device.
+    ///
+    /// `RemoteSignFrameBridge` converts each `VideoFrame` with `toCMSampleBuffer()` and
+    /// forwards the buffer here. Vision runs once in `processFrame` (`isFrontCamera` is
+    /// false — this is the friend's camera, not a mirrored selfie), then the existing
+    /// `frameBuffer` → utterance segmenter → on-device Core ML / heuristics path fills
+    /// `captionDisplayText`.
+    func noteRemoteCallSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
+        guard isRemoteCallRecognitionActive else { return }
+        remoteCallFrames &+= 1
+        processFrame(sampleBuffer, isFront: false)
+    }
+
+    /// Landmark-only hook kept for tests / debug. Prefer `noteRemoteCallSampleBuffer`
+    /// so Vision is not duplicated. Still feeds the same on-device caption pipeline.
+    func noteRemoteCallLandmarks(_ frame: LandmarkFrame) {
+        guard isRemoteCallRecognitionActive else { return }
+        remoteCallFrames &+= 1
+        latestRemoteCallActivity = frame.activity
+        ingestDetectedFrame(frame)
+    }
+
+    /// How many remote call frames entered the caption path. Not published (avoids 10 fps UI updates).
+    private(set) var remoteCallFrames: Int = 0
+    /// Activity of the latest remote landmark frame.
     private(set) var latestRemoteCallActivity: Double = 0
 
-    /// Local camera and FaceTime-capture path. Remote call landmarks should join this path
-    /// via the TODO on `noteRemoteCallLandmarks`.
+    /// Local camera, FaceTime-capture, and remote LiveKit path.
     nonisolated fileprivate func processFrame(_ sampleBuffer: CMSampleBuffer, isFront: Bool) {
-        visionQueue.async { [weak self, detector, frameBuffer, segmenter, nmmAnalyzer] in
+        visionQueue.async { [weak self, detector] in
             guard let self else { return }
-            var frame = detector.detect(in: sampleBuffer, isFrontCamera: isFront)
+            let frame = detector.detect(in: sampleBuffer, isFrontCamera: isFront)
+            self.ingestDetectedFrame(frame)
+        }
+    }
+
+    /// Shared post-Vision path: NMM → buffer → segmenter → recognition / transcript.
+    nonisolated private func ingestDetectedFrame(_ incoming: LandmarkFrame) {
+        visionQueue.async { [weak self, frameBuffer, segmenter, nmmAnalyzer] in
+            guard let self else { return }
+            var frame = incoming
             let nmm = nmmAnalyzer.push(frame, window: frameBuffer.window(n: 12))
             frame.nmm = nmm.channelValues
             frame.featureLayoutVersion = LandmarkFrame.featureLayoutVersion
@@ -408,6 +444,7 @@ final class ASLSessionController: NSObject, ObservableObject {
                 self.latestBodyJoints = frame.body
                 self.latestFaceJoints = frame.face
                 self.latestNMM = nmm
+                self.latestRemoteCallActivity = frame.activity
                 self.recognition.sendFrame(frame, nmm: nmm)
                 self.recorder.append(frame)
                 self.learnConsumer?(frame)
@@ -472,6 +509,7 @@ extension ASLSessionController: AVCaptureVideoDataOutputSampleBufferDelegate {
         from connection: AVCaptureConnection
     ) {
         Task { @MainActor in
+            guard !self.isRemoteCallRecognitionActive else { return }
             guard self.shouldProcessFrame() else { return }
             let front = self.isFrontCamera
             self.processFrame(sampleBuffer, isFront: front)
