@@ -171,7 +171,7 @@ struct CallTabView: View {
                 .padding(.bottom, 18)
             }
         }
-        .frame(height: 360)
+        .frame(height: (call.phase == .idle || call.phase == .ended) ? 220 : 360)
     }
 
     private var captionChrome: some View {
@@ -382,14 +382,18 @@ struct CallTabView: View {
     }
 
     private func bindCallSession() {
-        call.prepareForCallMedia = { await session.camera.stopAndWait() }
+        call.prepareForCallMedia = {
+            await session.camera.stopAndWait()
+            session.beginRemoteCallRecognition()
+        }
         call.releaseCallMedia = {
+            session.endRemoteCallRecognition()
             if session.permissionStatus == .authorized {
                 session.start()
             }
         }
-        call.onRemoteLandmarks = { frame in
-            session.noteRemoteCallLandmarks(frame)
+        call.onRemoteSampleBuffer = { sample in
+            session.noteRemoteCallSampleBuffer(sample)
         }
     }
 

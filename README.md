@@ -174,16 +174,16 @@ See `server/livekit/.env.example`. Do not put this server on the public internet
 
 The in-person recognizer’s camera is stopped for the duration of the call so it doesn’t fight LiveKit for the device.
 
-### Remote signing captions (hook, not finished)
+### Remote signing captions
 
-Remote pixels stay on the phone:
+Remote pixels stay on the phone. While a LiveKit call is active, the local camera delegate is paused and remote frames drive the same on-device caption path as In Person:
 
 1. `RemoteSignFrameBridge` receives LiveKit `VideoFrame`s.
 2. `VideoFrame.toCMSampleBuffer()` builds a `CMSampleBuffer`.
-3. `HolisticPoseDetector.detect(in:isFrontCamera:)` runs with `isFrontCamera: false`.
-4. The `LandmarkFrame` is passed to `ASLSessionController.noteRemoteCallLandmarks`.
+3. `ASLSessionController.noteRemoteCallSampleBuffer` runs `HolisticPoseDetector` once (`isFrontCamera: false`).
+4. Landmarks go through `frameBuffer` → utterance segmenter → on-device Core ML / heuristics → the persistent signing transcript.
 
-**TODO:** that method does not yet call `processFrame`, so the Call tab does not caption the remote signer. The next change should pause the local camera delegate and feed these frames through `frameBuffer` → segmenter → `recognition.sendFrame` / `endUtterance`, and drop the bridge’s extra detector so Vision runs once. Recognition defaults are unchanged.
+`preferRecognitionServer` stays **false** by default. Video is not uploaded.
 
 FaceTime screen-capture remains **advanced** (Call ⋯ menu), not the hero.
 

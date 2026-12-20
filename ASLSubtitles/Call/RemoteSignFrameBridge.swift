@@ -1,28 +1,26 @@
+import CoreMedia
 import Foundation
 import LiveKit
 
-/// On-device bridge from a remote LiveKit video track into holistic pose landmarks.
+/// On-device bridge from a remote LiveKit video track into the caption pipeline.
 ///
 /// Pipeline (pixels never leave the phone):
 /// 1. LiveKit calls `render(frame:)` with a `VideoFrame`.
 /// 2. `VideoFrame.toCMSampleBuffer()` produces a `CMSampleBuffer`.
-/// 3. `HolisticPoseDetector.detect(in:isFrontCamera:)` extracts landmarks (`isFrontCamera` is
-///    false — this is the friend's camera, not a mirrored selfie).
-/// 4. The `LandmarkFrame` is delivered to `ASLSessionController.noteRemoteCallLandmarks`.
+/// 3. The buffer is delivered to `ASLSessionController.noteRemoteCallSampleBuffer`,
+///    which runs `HolisticPoseDetector` once and feeds `frameBuffer` → segmenter →
+///    on-device Core ML / heuristics.
 ///
-/// TODO(call-captions): `noteRemoteCallLandmarks` does not yet call `processFrame`, so the
-/// existing buffer → `SignRecognizer` caption path is not driven by remote video. When that
-/// is wired, delete this type's private detector and pass the `CMSampleBuffer` straight into
-/// `ASLSessionController.processFrame` so Vision runs once.
+/// Vision stays in `ASLSessionController` so the call path does not create a second detector.
 final class RemoteSignFrameBridge: NSObject, VideoRenderer, @unchecked Sendable {
     private let ingestor = RemoteSignIngestor()
     private var attachedObject: Track?
     private var detachRenderer: (@MainActor () -> Void)?
 
     /// Main-actor callback installed by `InAppCallController`.
-    var onLandmarks: ((LandmarkFrame) -> Void)? {
-        get { ingestor.onLandmarks }
-        set { ingestor.onLandmarks = newValue }
+    var onSampleBuffer: ((CMSampleBuffer) -> Void)? {
+        get { ingestor.onSampleBuffer }
+        set { ingestor.onSampleBuffer = newValue }
     }
 
     @MainActor var isAdaptiveStreamEnabled: Bool { false }
@@ -53,16 +51,15 @@ final class RemoteSignFrameBridge: NSObject, VideoRenderer, @unchecked Sendable 
     }
 }
 
-/// Background ingest so `render(frame:)` does not run Vision on the WebRTC callback thread.
+/// Background ingest so `render(frame:)` does not convert frames on the WebRTC callback thread.
 private final class RemoteSignIngestor: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.aslsubtitles.call.remote-sign", qos: .userInitiated)
-    private let detector = HolisticPoseDetector()
     private let callbackLock = NSLock()
-    private var callback: ((LandmarkFrame) -> Void)?
+    private var callback: ((CMSampleBuffer) -> Void)?
     private var seen = 0
     private var busy = false
 
-    var onLandmarks: ((LandmarkFrame) -> Void)? {
+    var onSampleBuffer: ((CMSampleBuffer) -> Void)? {
         get {
             callbackLock.lock()
             defer { callbackLock.unlock() }
@@ -83,18 +80,17 @@ private final class RemoteSignIngestor: @unchecked Sendable {
 
     private func process(_ frame: VideoFrame) {
         seen += 1
-        // ~10 fps from a 30 fps stream. Skip if the previous detect is still running.
+        // ~10 fps from a 30 fps stream. Skip if the previous convert is still running.
         guard seen % 3 == 0, !busy else { return }
-        guard let sample = frame.toCMSampleBuffer() else { return }
         busy = true
         defer { busy = false }
-        let landmarks = detector.detect(in: sample, isFrontCamera: false)
+        guard let sample = frame.toCMSampleBuffer() else { return }
         callbackLock.lock()
         let handler = callback
         callbackLock.unlock()
         guard let handler else { return }
         DispatchQueue.main.async {
-            handler(landmarks)
+            handler(sample)
         }
     }
 }

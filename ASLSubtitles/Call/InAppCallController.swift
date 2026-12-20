@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import CoreMedia
 import Foundation
 import LiveKit
 
@@ -44,8 +45,8 @@ final class InAppCallController: ObservableObject {
     var prepareForCallMedia: (() async -> Void)?
     /// Give the camera back to in-person recognition after the call releases it.
     var releaseCallMedia: (() async -> Void)?
-    /// Remote landmarks from `RemoteSignFrameBridge` (on-device). Caption commit is a TODO.
-    var onRemoteLandmarks: ((LandmarkFrame) -> Void)?
+    /// Remote call frames from `RemoteSignFrameBridge` (on-device). Pixels stay on this phone.
+    var onRemoteSampleBuffer: ((CMSampleBuffer) -> Void)?
 
     private(set) var roomID: String = ""
 
@@ -95,9 +96,9 @@ final class InAppCallController: ObservableObject {
         tokenServerURL = Self.loadTokenServerURL()
         roomEvents.owner = self
         room.add(delegate: roomEvents)
-        remoteSignBridge.onLandmarks = { [weak self] frame in
+        remoteSignBridge.onSampleBuffer = { [weak self] sample in
             Task { @MainActor in
-                self?.onRemoteLandmarks?(frame)
+                self?.onRemoteSampleBuffer?(sample)
             }
         }
     }
